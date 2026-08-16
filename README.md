@@ -45,7 +45,7 @@ Payloads are never touched, so TLS stays end to end.
 ## Install
 
 ```bash
-git clone https://github.com/<you>/nat64-toggle.git
+git clone https://github.com/mauricios/nat64-toggle.git
 cd nat64-toggle
 chmod +x nat64.sh
 ```
