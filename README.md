@@ -1,24 +1,24 @@
 # nat64-toggle
 
-**Some websites won't load, but others work fine?** If you're on hotel, café, or conference Wi-Fi, this might fix it.
+Reach IPv4-only hosts from any network where **IPv6 works and IPv4 does not** — whether that's a misconfigured guest network, a congested ISP, an IPv6-only cloud instance, or a deliberately IPv6-only enterprise LAN.
 
 ```bash
-./nat64.sh on       # enable the fix
-./nat64.sh off      # undo it
-./nat64.sh status   # check what's going on
+./nat64.sh on       # enable
+./nat64.sh off      # revert
+./nat64.sh status   # inspect
 ```
 
-Works on **macOS, Linux and Windows**. No VPN, no software installed, no admin knowledge required. If you'd rather not run a script at all, there are [click-by-click instructions](#doing-it-manually) for every operating system further down.
+macOS, Linux and Windows. No VPN, no daemon, no software installed — the only change is which resolver your system queries. If you'd rather not run a script, there are [manual instructions](#doing-it-manually) for every platform.
 
 ---
 
 ## Is this your problem?
 
-You're connected to Wi-Fi. It says you're online. Your browser loads plenty of sites. But a specific set of them just spins forever and times out — and it's the *same* set every time.
+You have a working link and a default route. Some destinations load normally; a specific, *consistent* set times out. It is the same set every time, across browsers and applications, and it does not change when you reconnect.
 
-That's the signature. It isn't random slowness, and it isn't "the internet is down." The sites split into two fixed groups:
+The split is not arbitrary. It falls exactly along whether the destination publishes an `AAAA` record.
 
-### Sites that keep working
+### Reachable (dual-stack)
 
 | | |
 | --- | --- |
@@ -27,32 +27,28 @@ That's the signature. It isn't random slowness, and it isn't "the internet is do
 | **Media** | Netflix, Spotify, Amazon, Medium, Apple |
 | **Developer** | GitLab, Bitbucket, npm, PyPI, Docker Hub, ChatGPT, Claude |
 
-### Sites that break
+### Unreachable (IPv4-only)
 
 | | |
 | --- | --- |
 | **Social** | X / Twitter, Reddit, Discord, Twitch, TikTok |
-| **Work** | Slack, Trello, Jira / Atlassian, ClickUp *(the app)*, Figma |
+| **Work** | Slack, Trello, Jira / Atlassian, ClickUp *(app)*, Figma |
 | **Developer** | GitHub, Stack Overflow, OpenAI API |
-| **Shopping & news** | PayPal, eBay, Shopify, WordPress.com, The New York Times, BBC |
+| **Commerce & news** | PayPal, eBay, Shopify, WordPress.com, The New York Times, BBC |
 
-If your experience looks like those two lists, this tool will fix it. Restarting your laptop won't, and neither will forgetting the network and rejoining.
+### Split services
 
-### The confusing part
+Adoption is often per-hostname rather than per-company, so one part of a product resolves and another does not:
 
-Some services land in *both* columns, which is why this is so disorienting — part of a product works while another part is dead:
-
-| Works | Broken | Why |
+| Has `AAAA` | No `AAAA` | Cause |
 | --- | --- | --- |
-| `clickup.com` (marketing site) | `app.clickup.com` (the actual app) | different infrastructure |
-| `raw.githubusercontent.com` | `github.com` | the CDN has IPv6, GitHub's own servers don't |
-| `chatgpt.com` | `api.openai.com` | website modernized, API not |
+| `clickup.com` | `app.clickup.com` | marketing site and application on different infrastructure |
+| `raw.githubusercontent.com` | `github.com`, `api.github.com`, `codeload.github.com` | CDN-fronted assets are dual-stack; GitHub's own edge is not |
+| `chatgpt.com` | `api.openai.com` | web property migrated, API not |
 
-So "ClickUp is down" and "GitHub sort of works" are both things you might reasonably conclude. Neither is what's happening.
+This is why the failure gets misdiagnosed as an outage or an account problem.
 
-### Check any site yourself
-
-The dividing line is whether a site has an IPv6 address. You can look it up for any hostname:
+### Check any hostname
 
 ```bash
 nslookup -type=AAAA github.com 2606:4700:4700::1111
@@ -62,77 +58,80 @@ nslookup -type=AAAA github.com 2606:4700:4700::1111
 Resolve-DnsName github.com -Type AAAA -Server 2606:4700:4700::1111
 ```
 
-An answer containing `has AAAA address` means the site will keep working. `can't find` or no answer means it's IPv4-only, and it will break on this kind of network.
+Query a resolver you know is **not** performing DNS64, or every answer will look dual-stack. `has AAAA address` means the host is reachable on such a network; `can't find` means it is not.
 
-> The lists above were measured on 2026-08-16. Companies do add IPv6 over time, so specific entries will drift — the command above is always current.
+> Lists measured 2026-08-16 against `2606:4700:4700::1111`. Adoption changes; the command above is authoritative.
 
 ---
 
-## What's actually going on (in plain terms)
+## Why the IPv4 path fails
 
-Every website has an address, like a street address for a building. There are two kinds of address in use on the internet today:
+Four distinct root causes produce an identical symptom. You generally cannot tell them apart from the client, and you cannot fix any of them from the client either.
 
-- **IPv4** — the old kind. There aren't enough of them, so they're rationed.
-- **IPv6** — the new kind. Effectively unlimited.
+**1. NAPT / CGNAT state exhaustion.** All clients share one public IPv4 address, giving a hard ceiling of ~64k concurrent mappings per (address, protocol) tuple for the entire population behind it. Translation entries for established TCP flows persist for hours. The result is load-correlated and time-varying: working early, degrading as the table fills, occasionally admitting a flow as entries expire. See [RFC 6598](https://www.rfc-editor.org/rfc/rfc6598) (shared address space) and [RFC 7021](https://www.rfc-editor.org/rfc/rfc7021) (impact of CGN on applications).
 
-Think of them as **two roads** leading out of your building. Most big websites keep an address on *both* roads, so you can reach them either way.
+**2. IPv4 uplink failure.** The IPv4 and IPv6 control planes are independent. IPv6 typically arrives via prefix delegation and needs only forwarding; IPv4 additionally requires a working WAN lease or PPPoE session plus NAT state. When the v4 session dies, v6 is unaffected — so the network keeps *looking* up.
 
-**Here's what's broken on your network:** the IPv4 road out of the building is blocked, and the IPv6 road is open.
+**3. IPv4-only filtering policy.** Firewall rule tables are per-address-family on essentially all platforms. A default-DROP IPv4 policy deployed without a matching IPv6 policy leaves IPv6 forwarding wide open. Captive portals frequently enforce only on IPv4 for the same reason.
 
-So websites with an address on both roads load perfectly — your computer just takes the road that works. But some large sites, GitHub and Slack among them, only ever built on the IPv4 street. With that road closed, there's no way to reach them at all. Nothing is wrong with your computer, and nothing is wrong with GitHub.
+**4. Deliberately IPv6-only networks.** Increasingly common and not a fault at all: IPv6-only cloud instances, enterprise and lab segments, and mobile carriers. Such networks signal themselves with DHCPv4 option 108 ([RFC 8925](https://www.rfc-editor.org/rfc/rfc8925)) and normally provide translation locally. Where they don't — or where you are on a segment that lost IPv4 unintentionally — you must supply it yourself.
 
-### Why the network broke this way
+### Why the client behaves this way
 
-Usually because of how IPv4 addresses are rationed. Everyone on the network typically shares **one** public IPv4 address, and that address supports only about 64,000 simultaneous connections for *all of them combined*. A single laptop with a browser, a chat app and a few background syncs can open hundreds.
+`getaddrinfo()` returns both families, and Happy Eyeballs v2 ([RFC 8305](https://www.rfc-editor.org/rfc/rfc8305)) races them, preferring IPv6. A dual-stack destination therefore succeeds over IPv6 with no visible delay. An IPv4-only destination yields only `A` records, so every connection candidate is on the dead path and the socket sits in `SYN_SENT` until timeout. Dropped SYNs produce no ICMP unreachable and no RST, which is why the failure looks like a hang rather than an error.
 
-The tell-tale sign is a daily rhythm: fine early, degrading as the place fills up, occasionally working for a few seconds at a time. Hotels, cafés, conference venues, co-working spaces and busy office guest networks are the usual culprits, and some home ISPs do it too. IPv6 never has this problem, because there are enough addresses to go around and no rationing is needed.
+Distinguishing the local link from the path beyond it:
 
-Other versions of the same failure: the network's IPv4 uplink is simply down while IPv6 keeps working, or a firewall blocks IPv4 and was never given matching IPv6 rules. The symptom you see is identical.
+```bash
+ping -c3 <default-gateway>                 # LAN IPv4 — typically fine
+curl -4 -sS -m8 -o /dev/null -w "v4=%{http_code}\n" https://www.google.com
+curl -6 -sS -m8 -o /dev/null -w "v6=%{http_code}\n" https://www.google.com
+```
 
-You can't fix any of this yourself — it's the network operator's equipment. But you can go around it.
+Same hostname, same moment. `v4` failing while `v6` returns `200` is conclusive.
 
-### How the fix works
+---
 
-Think of it as **mail forwarding**.
+## How the workaround works
 
-You use a forwarding office that sits on the open IPv6 road but has a door onto the closed IPv4 street.
+Two mechanisms, neither requiring changes to applications.
 
-**1. You ask "where is github.com?"** Normally your network answers with GitHub's real address, on the road you can't use. Instead, you ask a *different* directory service — one that gives you the **forwarding office's** address, with GitHub's real address written into the end of it, like a suite number.
+### DNS64 — synthesis
 
-**2. Your computer sends the request** to that address, down the road that works. It has no idea anything unusual is happening. Neither do your apps.
-
-**3. The forwarding office reads the suite number**, sees it means "GitHub, IPv4 street," walks out its other door, and delivers your request. GitHub replies to the office, and the office passes it back to you.
-
-The envelope stays sealed the whole way — that's the padlock icon in your browser. The office can see *who* you're writing to, but not what's inside.
-
-**All you change is which directory service you ask.** That's a single setting on your computer, and it's exactly what this script flips. Nothing gets installed.
-
-### What this looks like technically
-
-The directory service is a **DNS64 resolver**, the forwarding office is a **NAT64 gateway**, and the "suite number" is the IPv4 address embedded in the last 32 bits of a synthesized IPv6 address:
+Per [RFC 6147](https://www.rfc-editor.org/rfc/rfc6147), the resolver receives an `AAAA` query. If the authoritative response contains no `AAAA`, it re-queries for `A` and synthesizes an `AAAA` by embedding the 32-bit IPv4 address into a `/96` prefix, using the address format in [RFC 6052](https://www.rfc-editor.org/rfc/rfc6052) — either the Well-Known Prefix `64:ff9b::/96` or a Network-Specific Prefix belonging to the operator:
 
 ```
 github.com  A     20.26.156.215   ->  0x14 0x1a 0x9c 0xd7
 
                   2a00:1098:2b::1:141a:9cd7
                                    ^^^^^^^^^
-                                   the IPv4 address, in hex
+                                   IPv4 address, embedded verbatim
 ```
 
-Your machine sends ordinary IPv6 to that address. The `/96` prefix is BGP-routed to the gateway operator, which strips it, recovers `20.26.156.215`, rewrites the packet as IPv4 from its own public address, and relays the reply back. Same mechanics as the NAT in your home router, just translating between address families.
+Critically, synthesis is conditional. When a real `AAAA` exists it is returned untouched (RFC 6147 §5.1.4), so dual-stack destinations never enter the translation path.
 
-Your traffic leaves over IPv6 and creates **zero NAT state on the broken network** — which is precisely why it keeps working when native IPv4 has collapsed.
+### NAT64 — translation
 
-### Only broken sites are affected
+The NSP is advertised by the gateway operator, so packets addressed to it are forwarded natively over IPv6 to the translator. There, a stateful NAT64 ([RFC 6146](https://www.rfc-editor.org/rfc/rfc6146)) extracts the embedded IPv4 destination, rewrites the packet per the translation algorithm in [RFC 7915](https://www.rfc-editor.org/rfc/rfc7915), and applies NAPT against its own IPv4 pool, maintaining binding and session tables to reverse the process for return traffic.
 
-Dual-stack sites are **not** routed through the gateway. The resolver returns their real address and your traffic goes direct:
+The operationally significant consequence: **your traffic creates no IPv4 state on the local network.** It requires only IPv6 forwarding, which is precisely the part that still works. That is why this survives NAPT exhaustion that native IPv4 does not.
 
-| Site | Connects to | Path |
+### Path selection in practice
+
+Measured with the workaround active:
+
+| Destination | Connects to | Path |
 | --- | --- | --- |
 | google, cloudflare, facebook, npm | their own IPv6 address | direct |
-| github, slack | `2a00:1098:*` | via gateway |
+| github, slack | `2a00:1098:*` | via translator |
 
-Your **DNS lookups**, however, all go to the resolver operator — including for sites you then reach directly. Traffic path and lookup path are separate things.
+DNS *queries*, however, all go to the resolver operator — including for destinations subsequently reached directly. Query path and traffic path are independent.
+
+### Why this is not CLAT
+
+Mobile devices on IPv6-only carriers run 464XLAT ([RFC 6877](https://www.rfc-editor.org/rfc/rfc6877)): a client-side stateless translator that presents a synthetic IPv4 interface locally, so even IPv4 literals and `AF_INET` sockets work. macOS and iOS enable CLAT when they detect a NAT64 prefix via [RFC 7050](https://www.rfc-editor.org/rfc/rfc7050) discovery on a network with no IPv4 at all.
+
+This tool provides no CLAT. It is DNS64 + NAT64 only, which is why anything that bypasses name resolution — an IPv4 literal, a hardcoded address — has no path. See [RFC 8683](https://www.rfc-editor.org/rfc/rfc8683) for the deployment trade-offs.
 
 ---
 
@@ -144,13 +143,13 @@ cd nat64-toggle
 chmod +x nat64.sh
 ```
 
-Optionally put it on your `PATH`:
+Optionally, on `PATH`:
 
 ```bash
 ln -sf "$PWD/nat64.sh" ~/bin/nat64
 ```
 
-**Windows:** download the repo, then open PowerShell **as administrator** in that folder.
+**Windows:** clone or download, then open PowerShell **as administrator** in that directory.
 
 ---
 
@@ -179,16 +178,16 @@ Resolvers: 2a00:1098:2b::1 2a01:4f8:c2c:123f::1
   www.google.com     ok (http 200)
 ```
 
-`on` and `off` prompt for `sudo`. The script detects your platform and picks the right mechanism automatically:
+`on` and `off` require root. The platform and resolver backend are detected, not assumed:
 
-| Platform | Mechanism |
+| Platform | Backend |
 | --- | --- |
 | macOS | `networksetup` |
 | Linux + NetworkManager | `nmcli` |
 | Linux + systemd-resolved | `resolvectl` |
-| Other Linux | `/etc/resolv.conf` (backed up first) |
+| Other Linux | `/etc/resolv.conf`, backed up first |
 
-Targets are detected, not hardcoded — the macOS service name is read from the hardware port, and on Linux the interface is taken from the default route.
+The macOS service name is read from the hardware port; on Linux the interface is taken from the IPv6 default route.
 
 ### Windows
 
@@ -198,7 +197,7 @@ Targets are detected, not hardcoded — the macOS service name is read from the 
 .\nat64.ps1 off
 ```
 
-Run PowerShell **as administrator** for `on` and `off`. If the scripts are blocked, allow them for this session only:
+Administrator PowerShell required for `on` and `off`. If script execution is blocked:
 
 ```powershell
 Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
@@ -208,7 +207,7 @@ Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
 
 ## Doing it manually
 
-The script only changes your DNS servers. You can do exactly the same thing by hand in your network settings — use whichever you prefer. **Both DNS servers are IPv6 addresses; that's expected, not a typo:**
+The script sets DNS servers and nothing else. Both resolvers are IPv6 addresses — that is expected:
 
 ```
 2a00:1098:2b::1
@@ -217,13 +216,7 @@ The script only changes your DNS servers. You can do exactly the same thing by h
 
 ### macOS
 
-**System Settings** → **Network** → select **Wi-Fi** → **Details…** → **DNS** tab.
-
-1. Click **+** under *DNS Servers* and add each address above
-2. Click **OK**, then **Apply**
-3. **To undo:** select each address, click **–**, then **OK** → **Apply**
-
-Or from Terminal:
+**System Settings** → **Network** → **Wi-Fi** → **Details…** → **DNS**. Add both under *DNS Servers*, **OK**, **Apply**. Remove them to revert.
 
 ```bash
 sudo networksetup -setdnsservers Wi-Fi 2a00:1098:2b::1 2a01:4f8:c2c:123f::1
@@ -231,21 +224,13 @@ sudo dscacheutil -flushcache && sudo killall -HUP mDNSResponder
 ```
 
 ```bash
-# undo
+# revert
 sudo networksetup -setdnsservers Wi-Fi Empty
 ```
 
 ### Windows 11 / 10
 
-**Settings** → **Network & Internet** → **Wi-Fi** → **Hardware properties** → **DNS server assignment** → **Edit**.
-
-1. Switch the dropdown from *Automatic (DHCP)* to **Manual**
-2. Turn **IPv6** on
-3. *Preferred DNS*: `2a00:1098:2b::1` — *Alternate DNS*: `2a01:4f8:c2c:123f::1`
-4. **Save**
-5. **To undo:** set the dropdown back to **Automatic (DHCP)**
-
-Or from an administrator PowerShell:
+**Settings** → **Network & Internet** → **Wi-Fi** → **Hardware properties** → **DNS server assignment** → **Edit** → **Manual** → enable **IPv6** → enter both → **Save**. Set back to *Automatic (DHCP)* to revert.
 
 ```powershell
 Set-DnsClientServerAddress -InterfaceAlias 'Wi-Fi' -ServerAddresses '2a00:1098:2b::1','2a01:4f8:c2c:123f::1'
@@ -253,37 +238,30 @@ Clear-DnsClientCache
 ```
 
 ```powershell
-# undo
+# revert
 Set-DnsClientServerAddress -InterfaceAlias 'Wi-Fi' -ResetServerAddresses
 ```
 
-If IPv4-only sites still fail on Windows, DHCP-provided IPv4 DNS servers are probably answering first. Uncheck **Internet Protocol Version 4 (TCP/IPv4)** for that adapter in *Network Connections* → adapter → *Properties*, or let `nat64.ps1 on` tell you the exact command.
+If IPv4-only hosts still fail, DHCP-supplied IPv4 resolvers are answering first. Disable IPv4 on the adapter, or let `nat64.ps1 on` print the exact command.
 
-### Linux — GNOME / Ubuntu
+### Linux — NetworkManager
 
-**Settings** → **Wi-Fi** → gear icon next to your network → **IPv6** tab.
-
-1. Turn **Automatic** *off* next to *DNS*
-2. Enter both addresses separated by a comma
-3. **Apply**, then toggle the Wi-Fi connection off and on
-4. **To undo:** turn *Automatic* back on
-
-Or from a terminal:
+**Settings** → **Wi-Fi** → gear icon → **IPv6** tab → turn *Automatic* off next to *DNS*, enter both comma-separated, **Apply**, then reconnect.
 
 ```bash
-nmcli connection modify "<your-wifi-name>" ipv6.dns "2a00:1098:2b::1,2a01:4f8:c2c:123f::1" ipv6.ignore-auto-dns yes ipv4.ignore-auto-dns yes
-nmcli connection up "<your-wifi-name>"
+nmcli connection modify "<name>" ipv6.dns "2a00:1098:2b::1,2a01:4f8:c2c:123f::1" ipv6.ignore-auto-dns yes ipv4.ignore-auto-dns yes
+nmcli connection up "<name>"
 ```
 
 ```bash
-# undo
-nmcli connection modify "<your-wifi-name>" ipv6.dns "" ipv6.ignore-auto-dns no ipv4.ignore-auto-dns no
-nmcli connection up "<your-wifi-name>"
+# revert
+nmcli connection modify "<name>" ipv6.dns "" ipv6.ignore-auto-dns no ipv4.ignore-auto-dns no
+nmcli connection up "<name>"
 ```
 
-Run `nmcli connection show --active` to find your network's name.
+`nmcli connection show --active` lists the connection name. `ignore-auto-dns` matters: DHCP-supplied resolvers would otherwise be consulted and return unsynthesized answers.
 
-### Linux — systemd-resolved, no NetworkManager
+### Linux — systemd-resolved
 
 ```bash
 sudo resolvectl dns wlan0 2a00:1098:2b::1 2a01:4f8:c2c:123f::1
@@ -291,113 +269,133 @@ sudo resolvectl flush-caches
 ```
 
 ```bash
-# undo
+# revert
 sudo resolvectl revert wlan0
 ```
 
 ---
 
-## Checking the setting by hand
-
-To confirm the change took effect, without trusting the script:
+## Verifying the setting
 
 ### macOS
 
-**System Settings** → **Network** → **Wi-Fi** → **Details…** → **DNS**. The two addresses should be listed.
-
 ```bash
-networksetup -getdnsservers Wi-Fi     # your servers, or "There aren't any DNS Servers set"
-scutil --dns | grep nameserver        # what the system is actually using
+networksetup -getdnsservers Wi-Fi     # configured servers
+scutil --dns | grep nameserver        # servers actually in use
 ```
+
+GUI: **System Settings** → **Network** → **Wi-Fi** → **Details…** → **DNS**.
 
 ### Windows
 
-**Settings** → **Network & Internet** → **Wi-Fi** → **Hardware properties**. *DNS server assignment* should read **Manual**.
-
 ```powershell
 Get-DnsClientServerAddress -InterfaceAlias 'Wi-Fi'
-ipconfig /all      # look for "DNS Servers" under your adapter
+ipconfig /all
 ```
+
+GUI: **Settings** → **Network & Internet** → **Wi-Fi** → **Hardware properties** — *DNS server assignment* should read **Manual**.
 
 ### Linux
 
-**Settings** → **Wi-Fi** → gear icon → **Details** tab shows the DNS in use.
-
 ```bash
-resolvectl status                     # per-interface, "DNS Servers:"
+resolvectl status
 nmcli device show | grep DNS
-cat /etc/resolv.conf                  # may just point at a local stub resolver
+cat /etc/resolv.conf                  # may point at a local stub resolver
 ```
 
-### Any platform — does it actually work?
+GUI: **Settings** → **Wi-Fi** → gear icon → **Details**.
 
-The real test is whether an IPv4-only site loads. This should print `200`:
+### Functional check
 
 ```bash
 curl -sS -m 10 -o /dev/null -w "github=%{http_code}\n" https://github.com
+curl -s -o /dev/null -w "%{remote_ip}\n" https://github.com   # 2a00:1098… means translated
 ```
 
 ```powershell
 (Invoke-WebRequest https://github.com -Method Head -UseBasicParsing).StatusCode
 ```
 
-And this shows whether you're going through the gateway — an address starting `2a00:1098` or `2a01:4f8` means the forwarding is active:
-
-```bash
-curl -s -o /dev/null -w "%{remote_ip}\n" https://github.com
-```
-
 ---
 
-## Browsers that ignore your DNS setting
+## Applications that bypass the system resolver
 
-If **`curl` works but your browser doesn't**, the browser is using its own DNS (DNS-over-HTTPS) and never sees your setting. It looks up the real IPv4 address and hangs.
+If `curl` succeeds but a browser does not, the browser is resolving over DNS-over-HTTPS in strict mode and never consults the system resolver — it obtains the real `A` record and stalls on the dead path.
 
-| Browser | Where to turn it off |
+| Browser | Setting |
 | --- | --- |
 | Chrome | `chrome://settings/security` → **Use secure DNS** → off |
 | Edge | `edge://settings/privacy` → **Use secure DNS** → off |
 | Firefox | `about:preferences#privacy` → **Enable DNS over HTTPS** → off |
-| Safari | nothing to change — it uses the system resolver |
+| Safari | uses the system resolver; no change needed |
 
-Afterwards, quit the browser fully and reopen it so it drops cached failures.
+Restart the browser afterwards to clear cached failures. The same applies to any application with an embedded resolver — notably Docker containers, which use their own DNS and usually have IPv6 disabled.
 
 ---
 
 ## Limits
 
-- **Only hostnames work.** Connecting straight to an IPv4 address (`ssh 203.0.113.5`) skips DNS entirely, so nothing can substitute the forwarding address.
-- **You'll appear to be in another country.** IPv4-only servers see the gateway's address, not yours. Expect fraud checks on banking, geo-blocks on streaming, more CAPTCHAs, and failures against corporate IP allowlists. **Turn it off before banking.**
-- **Extra latency.** Your packets detour via the gateway's location regardless of where the server is.
-- **Apps with their own DNS** — DoH browsers, and Docker containers, which use their own resolver and usually have IPv6 disabled.
-- **Apps forcing IPv4 sockets**, e.g. Java with `preferIPv4Stack=true`.
-- **VPNs using IPsec/ESP or GRE.** NAT64 translates TCP, UDP and ICMP only. WireGuard and OpenVPN over UDP are fine.
-- **DNSSEC validation fails client-side**, because the synthesized records are forged by design.
-- **FTP active mode, SIP, some WebRTC** — they carry IPv4 addresses inside the payload and need an ALG.
-
-Rule of thumb: fine for development work — git, package registries, docs, APIs, Slack. Switch it off for anything that cares about who and where you are.
+- **Name resolution is required.** IPv4 literals (`ssh 203.0.113.5`) never reach DNS, so nothing is synthesized. No CLAT, no path.
+- **Source address changes.** IPv4-only servers observe the translator's address, not yours. Expect geolocation shifts, fraud/step-up prompts on financial services, geo-blocking, elevated CAPTCHA rates from shared-IP reputation, and failures against IP allowlists. **Disable before banking.**
+- **Added latency**, proportional to your distance from the translator, regardless of destination.
+- **`AF_INET`-only applications**, e.g. JVMs with `preferIPv4Stack=true`.
+- **Non-TCP/UDP/ICMP protocols.** NAT64 translates those three; IPsec/ESP and GRE do not survive. WireGuard and OpenVPN over UDP do.
+- **DNSSEC validation fails client-side** — synthesized records are unsigned by construction (RFC 6147 §3).
+- **Address-referral protocols** — FTP active mode, SIP, some WebRTC candidate exchanges — carry IPv4 literals in payload and require an ALG.
 
 ---
 
 ## Privacy and trust
 
-The default resolvers are the free public gateways run by [nat64.net](https://nat64.net). It's a best-effort volunteer service with no SLA, and it can disappear.
+The default resolvers are the free public gateways operated by [nat64.net](https://nat64.net) — best-effort, no SLA, and subject to withdrawal.
 
-Dual-stack hosts never touch the gateway. Only IPv4-only destinations are relayed, and those stay TLS-encrypted end to end. What the operator can observe is **which** IPv4 hosts you reach and when, plus your DNS queries in the clear.
+Dual-stack destinations bypass the translator entirely. IPv4-only destinations are relayed and remain TLS-encrypted end to end; the operator observes destination addresses, ports and timing, plus all DNS queries in cleartext.
 
-That's a reasonable trade for getting work done from a hotel. It is not a substitute for a VPN, and it's worth thinking twice before routing sensitive internal services through it.
-
-Point `DNS64_RESOLVERS` (or `$Dns64Resolvers` on Windows) at your own gateway if you'd rather not depend on a third party.
+Point `DNS64_RESOLVERS` (`$Dns64Resolvers` on Windows) at your own translator to remove the third party. Public alternatives are listed at [nat64.net](https://nat64.net); Google operates DNS64 at `2001:4860:4860::6464`.
 
 ---
 
-## Turn it off when you leave
+## Revert when leaving the network
 
 ```bash
 ./nat64.sh off
 ```
 
-Otherwise every IPv4-only destination keeps transiting the gateway on every network you join afterwards.
+Otherwise every IPv4-only destination continues transiting the translator on subsequent networks.
+
+---
+
+## References
+
+### Standards
+
+| RFC | Title |
+| --- | --- |
+| [6144](https://www.rfc-editor.org/rfc/rfc6144) | Framework for IPv4/IPv6 Translation |
+| [6146](https://www.rfc-editor.org/rfc/rfc6146) | Stateful NAT64 |
+| [6147](https://www.rfc-editor.org/rfc/rfc6147) | DNS64 |
+| [6052](https://www.rfc-editor.org/rfc/rfc6052) | IPv6 Addressing of IPv4/IPv6 Translators |
+| [7915](https://www.rfc-editor.org/rfc/rfc7915) | IP/ICMP Translation Algorithm |
+| [6877](https://www.rfc-editor.org/rfc/rfc6877) | 464XLAT: Combination of Stateful and Stateless Translation |
+| [7050](https://www.rfc-editor.org/rfc/rfc7050) | Discovery of the IPv6 Prefix Used for IPv6 Address Synthesis |
+| [8683](https://www.rfc-editor.org/rfc/rfc8683) | Additional Deployment Guidelines for NAT64/464XLAT |
+| [8925](https://www.rfc-editor.org/rfc/rfc8925) | IPv6-Only Preferred Option for DHCPv4 |
+| [8305](https://www.rfc-editor.org/rfc/rfc8305) | Happy Eyeballs Version 2 |
+| [6598](https://www.rfc-editor.org/rfc/rfc6598) | IANA-Reserved IPv4 Prefix for Shared Address Space (CGNAT) |
+| [7021](https://www.rfc-editor.org/rfc/rfc7021) | Assessing the Impact of Carrier-Grade NAT on Network Applications |
+
+### Reported occurrences
+
+- [GitHub Discussion #10539 — IPv6 support for cloning Git repositories](https://github.com/orgs/community/discussions/10539) — long-running request for `AAAA` records on `github.com`.
+- [GitHub Discussion #151477 — centralized tracking of IPv6 support for GitHub services](https://github.com/orgs/community/discussions/151477) — notes the inconsistent per-hostname coverage described above.
+- [Using GitHub from IPv6-only hosts](https://mortzu.de/posts/2026-01-24-github-ipv6/) — independent write-up of the same problem and the same class of workaround.
+- [Apple — IPv6-only Networks](https://developer.apple.com/support/ipv6/) and [Supporting IPv6-only Networks](https://developer.apple.com/news/?id=05042016a) — since June 2016 all App Store submissions must function on DNS64/NAT64 networks, which is why this translation path is well-exercised on Apple platforms.
+
+### Measurement
+
+- [whynoipv6.com](https://whynoipv6.com/) — tracks IPv6 support across top sites; useful for checking whether a given service has since added `AAAA` records.
+- [Google IPv6 adoption statistics](https://www.google.com/intl/en/ipv6/statistics.html) — client-side adoption over time.
+- [APNIC IPv6 measurement](https://stats.labs.apnic.net/ipv6) — per-country and per-ASN deployment.
 
 ---
 
