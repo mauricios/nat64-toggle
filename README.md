@@ -14,13 +14,57 @@ Works on **macOS, Linux and Windows**. No VPN, no software installed, no admin k
 
 ## Is this your problem?
 
-You're connected to Wi-Fi. It says you're online. But you get a confusing half-broken internet:
+You're connected to Wi-Fi. It says you're online. Your browser loads plenty of sites. But a specific set of them just spins forever and times out — and it's the *same* set every time.
 
-| These load fine | These just spin and time out |
+That's the signature. It isn't random slowness, and it isn't "the internet is down." The sites split into two fixed groups:
+
+### Sites that keep working
+
+| | |
 | --- | --- |
-| Google, YouTube, Netflix, Facebook, Wikipedia | GitHub, Slack, ClickUp, X/Twitter |
+| **Search & social** | Google, YouTube, Facebook, Instagram, WhatsApp, LinkedIn, Bing, Yahoo, Wikipedia, Telegram |
+| **Work & mail** | Gmail, Google Drive, Microsoft Teams, Outlook, Zoom, Dropbox, Notion, Salesforce, Zendesk |
+| **Media** | Netflix, Spotify, Amazon, Medium, Apple |
+| **Developer** | GitLab, Bitbucket, npm, PyPI, Docker Hub, ChatGPT, Claude |
 
-If that's what you're seeing, this tool will probably fix it. Restarting your laptop won't, and neither will forgetting the network and rejoining.
+### Sites that break
+
+| | |
+| --- | --- |
+| **Social** | X / Twitter, Reddit, Discord, Twitch, TikTok |
+| **Work** | Slack, Trello, Jira / Atlassian, ClickUp *(the app)*, Figma |
+| **Developer** | GitHub, Stack Overflow, OpenAI API |
+| **Shopping & news** | PayPal, eBay, Shopify, WordPress.com, The New York Times, BBC |
+
+If your experience looks like those two lists, this tool will fix it. Restarting your laptop won't, and neither will forgetting the network and rejoining.
+
+### The confusing part
+
+Some services land in *both* columns, which is why this is so disorienting — part of a product works while another part is dead:
+
+| Works | Broken | Why |
+| --- | --- | --- |
+| `clickup.com` (marketing site) | `app.clickup.com` (the actual app) | different infrastructure |
+| `raw.githubusercontent.com` | `github.com` | the CDN has IPv6, GitHub's own servers don't |
+| `chatgpt.com` | `api.openai.com` | website modernized, API not |
+
+So "ClickUp is down" and "GitHub sort of works" are both things you might reasonably conclude. Neither is what's happening.
+
+### Check any site yourself
+
+The dividing line is whether a site has an IPv6 address. You can look it up for any hostname:
+
+```bash
+nslookup -type=AAAA github.com 2606:4700:4700::1111
+```
+
+```powershell
+Resolve-DnsName github.com -Type AAAA -Server 2606:4700:4700::1111
+```
+
+An answer containing `has AAAA address` means the site will keep working. `can't find` or no answer means it's IPv4-only, and it will break on this kind of network.
+
+> The lists above were measured on 2026-08-16. Companies do add IPv6 over time, so specific entries will drift — the command above is always current.
 
 ---
 
@@ -39,11 +83,13 @@ So websites with an address on both roads load perfectly — your computer just 
 
 ### Why the network broke this way
 
-Usually because of how IPv4 addresses are rationed. The entire hotel typically shares **one** public IPv4 address, and that address supports only about 64,000 simultaneous connections for *everyone in the building*. A single laptop with a browser, Slack and a few background apps can open hundreds.
+Usually because of how IPv4 addresses are rationed. Everyone on the network typically shares **one** public IPv4 address, and that address supports only about 64,000 simultaneous connections for *all of them combined*. A single laptop with a browser, a chat app and a few background syncs can open hundreds.
 
-The tell-tale sign is a daily rhythm: fine in the morning, degrading through the afternoon as the hotel fills up, occasionally working for a few seconds at a time. IPv6 never has this problem because there are enough addresses to go around, so no rationing is needed.
+The tell-tale sign is a daily rhythm: fine early, degrading as the place fills up, occasionally working for a few seconds at a time. Hotels, cafés, conference venues, co-working spaces and busy office guest networks are the usual culprits, and some home ISPs do it too. IPv6 never has this problem, because there are enough addresses to go around and no rationing is needed.
 
-You can't fix this yourself — it's the hotel's equipment. But you can go around it.
+Other versions of the same failure: the network's IPv4 uplink is simply down while IPv6 keeps working, or a firewall blocks IPv4 and was never given matching IPv6 rules. The symptom you see is identical.
+
+You can't fix any of this yourself — it's the network operator's equipment. But you can go around it.
 
 ### How the fix works
 
