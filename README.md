@@ -12,6 +12,12 @@
 
 Works on any network where **IPv6 works and IPv4 does not** — hotel and conference Wi-Fi, a congested ISP, an IPv6-only cloud instance or Kubernetes cluster, or a deliberately IPv6-only corporate LAN.
 
+> ### 👉 Just want it fixed?
+>
+> **[Follow the simple setup guide →](SETUP.md)**
+>
+> Step-by-step instructions with no technical knowledge required, for Windows, Mac, iPhone, Android and Linux. Takes about two minutes. The rest of this page is the technical explanation.
+
 ```bash
 ./nat64.sh on       # enable
 ./nat64.sh off      # revert
