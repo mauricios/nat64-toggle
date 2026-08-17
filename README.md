@@ -1,5 +1,13 @@
 # nat64-toggle
 
+[![License](https://img.shields.io/github/license/mauricios/nat64-toggle?color=blue)](LICENSE)
+[![Platform](https://img.shields.io/badge/platform-macOS%20%7C%20Linux%20%7C%20Windows-lightgrey)](#install)
+[![Shell](https://img.shields.io/badge/shell-bash%20%7C%20powershell-89e051)](#usage)
+[![Dependencies](https://img.shields.io/badge/dependencies-none-brightgreen)](#install)
+[![Standards](https://img.shields.io/badge/RFC-6146%20%7C%206147-informational)](#references)
+[![Last commit](https://img.shields.io/github/last-commit/mauricios/nat64-toggle)](https://github.com/mauricios/nat64-toggle/commits/main)
+[![Stars](https://img.shields.io/github/stars/mauricios/nat64-toggle?style=flat)](https://github.com/mauricios/nat64-toggle)
+
 **GitHub, Slack or X timing out while Google and YouTube load fine?** Your network's IPv4 is broken or absent, and those sites are IPv4-only. This fixes it in one command, using DNS64/NAT64.
 
 Works on any network where **IPv6 works and IPv4 does not** — hotel and conference Wi-Fi, a congested ISP, an IPv6-only cloud instance or Kubernetes cluster, or a deliberately IPv6-only corporate LAN.
