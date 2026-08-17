@@ -172,7 +172,7 @@ Reachability:
 $ ./nat64.sh on
 Setting DNS on "Wi-Fi" (networksetup)...
 
-Resolvers: 2a00:1098:2b::1 2a01:4f8:c2c:123f::1
+Resolvers: 2001:67c:2960::64 2a00:1098:2b::1
 
   github.com         ok (http 200)
   www.google.com     ok (http 200)
@@ -210,8 +210,8 @@ Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
 The script sets DNS servers and nothing else. Both resolvers are IPv6 addresses — that is expected:
 
 ```
+2001:67c:2960::64
 2a00:1098:2b::1
-2a01:4f8:c2c:123f::1
 ```
 
 ### macOS
@@ -219,7 +219,7 @@ The script sets DNS servers and nothing else. Both resolvers are IPv6 addresses 
 **System Settings** → **Network** → **Wi-Fi** → **Details…** → **DNS**. Add both under *DNS Servers*, **OK**, **Apply**. Remove them to revert.
 
 ```bash
-sudo networksetup -setdnsservers Wi-Fi 2a00:1098:2b::1 2a01:4f8:c2c:123f::1
+sudo networksetup -setdnsservers Wi-Fi 2001:67c:2960::64 2a00:1098:2b::1
 sudo dscacheutil -flushcache && sudo killall -HUP mDNSResponder
 ```
 
@@ -233,7 +233,7 @@ sudo networksetup -setdnsservers Wi-Fi Empty
 **Settings** → **Network & Internet** → **Wi-Fi** → **Hardware properties** → **DNS server assignment** → **Edit** → **Manual** → enable **IPv6** → enter both → **Save**. Set back to *Automatic (DHCP)* to revert.
 
 ```powershell
-Set-DnsClientServerAddress -InterfaceAlias 'Wi-Fi' -ServerAddresses '2a00:1098:2b::1','2a01:4f8:c2c:123f::1'
+Set-DnsClientServerAddress -InterfaceAlias 'Wi-Fi' -ServerAddresses '2001:67c:2960::64','2a00:1098:2b::1'
 Clear-DnsClientCache
 ```
 
@@ -249,7 +249,7 @@ If IPv4-only hosts still fail, DHCP-supplied IPv4 resolvers are answering first.
 **Settings** → **Wi-Fi** → gear icon → **IPv6** tab → turn *Automatic* off next to *DNS*, enter both comma-separated, **Apply**, then reconnect.
 
 ```bash
-nmcli connection modify "<name>" ipv6.dns "2a00:1098:2b::1,2a01:4f8:c2c:123f::1" ipv6.ignore-auto-dns yes ipv4.ignore-auto-dns yes
+nmcli connection modify "<name>" ipv6.dns "2001:67c:2960::64,2a00:1098:2b::1" ipv6.ignore-auto-dns yes ipv4.ignore-auto-dns yes
 nmcli connection up "<name>"
 ```
 
@@ -264,7 +264,7 @@ nmcli connection up "<name>"
 ### Linux — systemd-resolved
 
 ```bash
-sudo resolvectl dns wlan0 2a00:1098:2b::1 2a01:4f8:c2c:123f::1
+sudo resolvectl dns wlan0 2001:67c:2960::64 2a00:1098:2b::1
 sudo resolvectl flush-caches
 ```
 
@@ -345,13 +345,53 @@ Restart the browser afterwards to clear cached failures. The same applies to any
 
 ---
 
+## Choosing a provider
+
+**There is no large-scale official public NAT64 service** — no Cloudflare, Google or Quad9 equivalent. The asymmetry is structural: a public resolver answers queries and carries no traffic, which is cheap to give away. A public NAT64 gateway *carries the traffic* and, because every relayed flow exits from the operator's own IPv4 addresses, functions as an open proxy. The operator absorbs the bandwidth cost, the abuse complaints, the blocklisting and the legal exposure. No major provider has been willing to take that on.
+
+Google does operate public DNS64 at `2001:4860:4860::6464`, but it synthesizes using the Well-Known Prefix `64:ff9b::/96`, which is deliberately **not globally routed**. It is meant for networks that already run their own NAT64 and want managed DNS64. Used on its own it resolves fine and then fails to connect:
+
+```
+Google DNS64  github.com -> 64:ff9b::8c52:7003        connect: FAILED
+nat64.net     github.com -> 2a00:1098:2c::5:141a:9cd7 connect: http=200
+```
+
+What exists instead is a handful of independent operators, catalogued at [nat64.xyz](https://nat64.xyz/) and [nat64.net/public-providers](https://nat64.net/public-providers). Measured from South America on 2026-08-16, downloading an 11 MB tarball from `codeload.github.com`:
+
+| Operator | Location | DNS64 resolver | Throughput |
+| --- | --- | --- | --- |
+| [level66.services](https://level66.services/services/nat64/) | Germany, anycast | `2001:67c:2960::64` | **3.9 MB/s** |
+| [nat64.net](https://nat64.net) (Kasper Dupont) | Germany | `2a00:1098:2b::1` | 2.7 MB/s |
+| nat64.net | United Kingdom | `2a00:1098:2c::1` | 2.5 MB/s |
+| [ZTVI](https://nat64.xyz/) | USA, Fremont | `2602:fc59:b0:9e::64` | 2.1 MB/s |
+| nat64.net | Finland | `2a01:4f8:c2c:123f::1` | 0.9 MB/s |
+| [Trex](https://www.trex.fi/2011/dns64.html) | Finland | `2001:67c:2b0::4` | 0.6 MB/s |
+| ZTVI | USA, Chicago | `2602:fc59:11:1::64` | 0.15 MB/s (timed out) |
+
+Geography is a poor predictor — the US gateways were slower from South America than the German anycast one. Benchmark from where you actually are.
+
+All of these are volunteer or small-operator services offered free, with no SLA. Any of them can disappear without notice.
+
+### If you need reliability, run your own
+
+For anything you depend on, the answer is not a better free gateway — it is your own translator on a dual-stack VPS, which costs a few dollars a month and gives you a dedicated exit address, no shared-IP reputation, and no third party in the path:
+
+- **[Jool](https://nicmx.github.io/Jool/)** — in-kernel SIIT/NAT64 for Linux, the most widely deployed option
+- **[TAYGA](http://www.litech.org/tayga/)** — userspace, simpler to run, lower throughput
+
+Major clouds also provide NAT64 natively for IPv6-only subnets — AWS NAT Gateway and Google Cloud NAT both support it — but for your own workloads, not as a public service.
+
+If your problem is broader than name-resolvable HTTPS, a WireGuard tunnel to a VPS is the more general fix: it carries IPv4 literals and non-TCP protocols that NAT64 cannot.
+
+---
+
 ## Privacy and trust
 
 The default resolvers are the free public gateways operated by [nat64.net](https://nat64.net) — best-effort, no SLA, and subject to withdrawal.
 
 Dual-stack destinations bypass the translator entirely. IPv4-only destinations are relayed and remain TLS-encrypted end to end; the operator observes destination addresses, ports and timing, plus all DNS queries in cleartext.
 
-Point `DNS64_RESOLVERS` (`$Dns64Resolvers` on Windows) at your own translator to remove the third party. Public alternatives are listed at [nat64.net](https://nat64.net); Google operates DNS64 at `2001:4860:4860::6464`.
+Point `DNS64_RESOLVERS` (`$Dns64Resolvers` on Windows) at your own translator to remove the third party — see [Choosing a provider](#choosing-a-provider).
 
 ---
 

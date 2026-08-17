@@ -19,9 +19,12 @@
 
 set -euo pipefail
 
-# Fastest two gateways as measured from Europe/South America. Swap in your own if you
-# run a NAT64 gateway, or reorder if a different one is faster from where you are.
-DNS64_RESOLVERS=(2a00:1098:2b::1 2a01:4f8:c2c:123f::1)
+# Two independent operators: level66.services (German anycast) first, nat64.net second,
+# so a single operator going down does not take you with it. There is no large-scale
+# official public NAT64 service — see "Choosing a provider" in the README, and the
+# provider list at https://nat64.xyz. Benchmark from where you are; geography is a poor
+# predictor. For anything you depend on, run your own translator (Jool or TAYGA).
+DNS64_RESOLVERS=(2001:67c:2960::64 2a00:1098:2b::1)
 
 V4_ONLY_HOST="github.com"        # no AAAA — only reachable via NAT64 on a broken-v4 network
 DUAL_STACK_HOST="www.google.com" # has AAAA — should always work, and go direct

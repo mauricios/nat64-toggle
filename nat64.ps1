@@ -35,8 +35,11 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
-# Fastest two gateways as measured from Europe/South America.
-$Dns64Resolvers  = @('2a00:1098:2b::1', '2a01:4f8:c2c:123f::1')
+# Two independent operators: level66.services (German anycast) first, nat64.net second,
+# so a single operator going down does not take you with it. There is no large-scale
+# official public NAT64 service — see "Choosing a provider" in the README, and the
+# provider list at https://nat64.xyz. For anything you depend on, run your own translator.
+$Dns64Resolvers  = @('2001:67c:2960::64', '2a00:1098:2b::1')
 
 $V4OnlyHost      = 'github.com'      # no AAAA — only reachable via NAT64 on a broken-v4 network
 $DualStackHost   = 'www.google.com'  # has AAAA — should always work, and go direct
