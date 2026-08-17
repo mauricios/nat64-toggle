@@ -1,6 +1,8 @@
 # nat64-toggle
 
-Reach IPv4-only hosts from any network where **IPv6 works and IPv4 does not** — whether that's a misconfigured guest network, a congested ISP, an IPv6-only cloud instance, or a deliberately IPv6-only enterprise LAN.
+**GitHub, Slack or X timing out while Google and YouTube load fine?** Your network's IPv4 is broken or absent, and those sites are IPv4-only. This fixes it in one command, using DNS64/NAT64.
+
+Works on any network where **IPv6 works and IPv4 does not** — hotel and conference Wi-Fi, a congested ISP, an IPv6-only cloud instance or Kubernetes cluster, or a deliberately IPv6-only corporate LAN.
 
 ```bash
 ./nat64.sh on       # enable
@@ -61,6 +63,73 @@ Resolve-DnsName github.com -Type AAAA -Server 2606:4700:4700::1111
 Query a resolver you know is **not** performing DNS64, or every answer will look dual-stack. `has AAAA address` means the host is reachable on such a network; `can't find` means it is not.
 
 > Lists measured 2026-08-16 against `2606:4700:4700::1111`. Adoption changes; the command above is authoritative.
+
+### Error messages you will see
+
+All of these are the same failure — a TCP connection to an IPv4-only host that never completes. Captured verbatim on an affected network:
+
+```
+curl: (7) Failed to connect to github.com port 443 after 7007 ms: Couldn't connect to server
+```
+
+```
+fatal: unable to access 'https://github.com/git/git/': Failed to connect to
+github.com port 443 after 75003 ms: Couldn't connect to server
+```
+
+```
+ssh: connect to host github.com port 22: Operation timed out
+ssh: connect to host github.com port 22: Network is unreachable
+```
+
+```
+curl: (28) Connection timed out after 10005 milliseconds
+```
+
+Equivalents in other tools, all with the same root cause:
+
+| Tool | Message |
+| --- | --- |
+| Chrome / Edge | `ERR_CONNECTION_TIMED_OUT`, `ERR_TIMED_OUT` |
+| Firefox | *The connection has timed out* |
+| Go modules | `dial tcp 140.82.113.4:443: i/o timeout` |
+| Docker | `Get "https://registry-1.docker.io/v2/": dial tcp …: i/o timeout` |
+| Git over SSH | `Connection closed by remote host` / `Operation timed out` |
+| Slack desktop | *Having trouble connecting…* / stuck on the loading screen |
+
+The distinguishing detail: **DNS resolves fine**. You get an IP address, and then nothing. A DNS failure would say `Could not resolve host` instead — that's a different problem, and this tool won't fix it.
+
+---
+
+## Common scenarios
+
+### Hotel, café, airport or conference Wi-Fi
+
+The most frequent case. The venue shares one public IPv4 address across every guest, and its NAT table fills up. Classic tell: it works in the morning and degrades through the day. You have no access to the equipment, so working around it client-side is the only option.
+
+### IPv6-only cloud instances (AWS, Hetzner, Oracle, Vultr)
+
+IPv4 addresses now cost money on most providers, so IPv6-only instances are a common cost saving. Then `git clone https://github.com/…` hangs, `go mod download` times out, and CI fails — because GitHub publishes no `AAAA` record. AWS, GCP and Azure all offer managed NAT64 for IPv6-only subnets; if you're on a provider that doesn't, or a plain VPS, this is the gap to fill.
+
+### Kubernetes and Docker on IPv6-only clusters
+
+Image pulls and `go get` fail inside pods while the node itself looks healthy. Note that Docker containers use their own resolver and usually have IPv6 disabled by default, so the host-level fix does not automatically reach them.
+
+### Corporate or campus IPv6-only segments
+
+Deliberate IPv6-only deployments are increasingly common in enterprise, university and lab networks. They normally provide NAT64 centrally — but not always for every VLAN, and guest segments are often overlooked.
+
+### Mobile tethering and IPv6-only carriers
+
+Carriers such as T-Mobile US run IPv6-only with 464XLAT, which usually works transparently. Tethering to a laptop can lose the CLAT that makes it transparent, exposing the same IPv4-only failures.
+
+### ISPs with saturated CGNAT
+
+Some residential and regional ISPs oversubscribe carrier-grade NAT badly enough to produce the same symptom at home, typically worst during evening peak hours.
+
+### The network is simply misconfigured
+
+An IPv4 uplink that died, or a firewall policy applied to IPv4 with no IPv6 equivalent. Nothing announces this to you — the network reports itself as connected, and only a subset of the internet is missing.
 
 ---
 
@@ -402,6 +471,66 @@ Point `DNS64_RESOLVERS` (`$Dns64Resolvers` on Windows) at your own translator to
 ```
 
 Otherwise every IPv4-only destination continues transiting the translator on subsequent networks.
+
+---
+
+## FAQ
+
+### Why does GitHub not work but Google does?
+
+GitHub publishes no `AAAA` record, so it is reachable only over IPv4. Google is dual-stack. On a network where IPv4 is broken or absent, your machine silently uses IPv6 for Google and has no working path to GitHub at all. Nothing is wrong with either your machine or GitHub.
+
+### Why do some websites load and others time out on the same Wi-Fi?
+
+The split follows whether each site has an IPv6 address. Sites that do keep working; IPv4-only sites hang. See the [measured lists above](#is-this-your-problem) and the [per-hostname lookup](#check-any-hostname) to check any site yourself.
+
+### Does GitHub support IPv6?
+
+Not for `github.com`, `api.github.com` or `codeload.github.com` as of August 2026. Some GitHub-adjacent hostnames do — `raw.githubusercontent.com` is CDN-fronted and dual-stack — which is why parts of GitHub appear to work. It has been [requested since 2021](https://github.com/orgs/community/discussions/10539).
+
+### Does Slack / X / Reddit / Stack Overflow support IPv6?
+
+No. All are IPv4-only, along with Discord, Twitch, Trello, Jira, PayPal, eBay and others in the [list above](#unreachable-ipv4-only).
+
+### How do I clone from GitHub on an IPv6-only server?
+
+Configure a DNS64 resolver so `github.com` resolves to a synthesized IPv6 address routed through a NAT64 gateway. That is exactly what `./nat64.sh on` does; the [manual instructions](#doing-it-manually) show the same change by hand. Both HTTPS and SSH clones work afterwards.
+
+### Is this a VPN?
+
+No. Nothing is installed and no tunnel is created. The only change is which DNS resolver your system queries. Dual-stack traffic continues to go directly to its destination; only IPv4-only traffic is relayed.
+
+### Is it safe? Can the gateway read my traffic?
+
+Your TLS is end to end — the translator rewrites packet headers, not payloads, so it cannot read HTTPS or SSH content. It can see which IPv4 hosts you connect to, when, and on which ports, and the DNS64 resolver sees all your lookups in cleartext. See [Privacy and trust](#privacy-and-trust).
+
+### Will it slow down my connection?
+
+Only for IPv4-only destinations, which detour via the translator. Measured throughput for the public gateways is in [Choosing a provider](#choosing-a-provider) — the fastest managed about 3.9 MB/s, fine for development work. Dual-stack traffic is unaffected because it never touches the gateway.
+
+### Why does my browser still fail after enabling this?
+
+The browser is almost certainly using DNS-over-HTTPS in strict mode, which bypasses your system resolver entirely. Turn off *Secure DNS* — see [Applications that bypass the system resolver](#applications-that-bypass-the-system-resolver). A reliable tell is `curl` succeeding while the browser does not.
+
+### Can I fix the network instead?
+
+Only if you control it. The fix is for the operator to restore IPv4, or to deploy NAT64/DNS64 properly. As a client you cannot repair NAT exhaustion, a dead uplink, or someone else's firewall policy.
+
+### Does this work on Windows / macOS / Linux?
+
+All three. The script covers macOS and Linux, `nat64.ps1` covers Windows, and there are [manual instructions](#doing-it-manually) for each if you prefer not to run a script.
+
+### Is there an official public NAT64 service from Google or Cloudflare?
+
+No. Google runs public DNS64 but synthesizes with the Well-Known Prefix `64:ff9b::/96`, which is not globally routed and therefore unusable on its own. Only independent operators offer full public NAT64 — see [Choosing a provider](#choosing-a-provider) for why, and for the alternatives.
+
+### What if I need IPv4 literals or a VPN protocol to work?
+
+DNS64/NAT64 only helps traffic that goes through name resolution. For IPv4 literals, `AF_INET`-only applications or IPsec/GRE, you need CLAT ([RFC 6877](https://www.rfc-editor.org/rfc/rfc6877)) or a tunnel to a dual-stack host. See [Limits](#limits).
+
+### How do I undo it?
+
+`./nat64.sh off`, or set your DNS back to automatic in network settings. Nothing else is changed, so there is nothing else to clean up.
 
 ---
 
